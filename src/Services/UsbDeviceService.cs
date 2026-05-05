@@ -63,7 +63,8 @@ namespace MicroDude.Services
     public class UsbDeviceService : IDisposable
     {
         private List<Programmer> _supportedProgrammers;
-        private ManagementEventWatcher _usbWatcher;
+        private ManagementEventWatcher _fastWatcher;   // Win32_DeviceChangeEvent – immediate
+        private ManagementEventWatcher _pollWatcher;   // __InstanceOperationEvent – reliable fallback
         private readonly IManagementObjectSearcher _managementObjectSearcher;
         private Dictionary<string, DeviceInfo> knownDevices = new Dictionary<string, DeviceInfo>();
         private static object lockObj = new object();
@@ -81,22 +82,50 @@ namespace MicroDude.Services
 
         private void InitializeUsbWatcher()
         {
-            _usbWatcher = new ManagementEventWatcher();
-            var query = new WqlEventQuery("SELECT * FROM Win32_DeviceChangeEvent WHERE EventType = 2 or EventType = 3");
-            _usbWatcher.EventArrived += UsbWatcher_EventArrived;
-            _usbWatcher.Query = query;
-            _usbWatcher.Start();
+            // Fast watcher: Win32_DeviceChangeEvent fires immediately on connect/disconnect
+            // but is unreliable on some systems (may silently fail).
+            try
+            {
+                _fastWatcher = new ManagementEventWatcher(
+                    new ManagementScope("root\\CIMV2"),
+                    new WqlEventQuery(
+                        "SELECT * FROM Win32_DeviceChangeEvent " +
+                        "WHERE EventType = 2 OR EventType = 3"));
+                _fastWatcher.EventArrived += FastWatcher_EventArrived;
+                _fastWatcher.Start();
+                Logger.Log("Fast USB watcher (Win32_DeviceChangeEvent) started");
+            }
+            catch (Exception ex)
+            {
+                Logger.Log($"Fast USB watcher unavailable: {ex.Message}");
+            }
+
+            // Poll watcher: __InstanceOperationEvent polls every 2 s – always works,
+            // also catches cases where the fast watcher silently missed an event.
+            try
+            {
+                _pollWatcher = new ManagementEventWatcher(
+                    new ManagementScope("root\\CIMV2"),
+                    new WqlEventQuery(
+                        "SELECT * FROM __InstanceOperationEvent WITHIN 2 " +
+                        "WHERE TargetInstance ISA 'Win32_PnPEntity' " +
+                        "AND TargetInstance.DeviceID LIKE 'USB%'"));
+                _pollWatcher.EventArrived += PollWatcher_EventArrived;
+                _pollWatcher.Start();
+                Logger.Log("Poll USB watcher (__InstanceOperationEvent) started");
+            }
+            catch (Exception ex)
+            {
+                Logger.Log($"Poll USB watcher failed: {ex.Message}");
+            }
         }
 
-        private void UsbWatcher_EventArrived(object sender, EventArrivedEventArgs e)
+        private void FastWatcher_EventArrived(object sender, EventArrivedEventArgs e)
         {
             try
             {
-                Console.WriteLine($"### DeviceChangeEvent");
-                UInt16 eventType = (UInt16)e.NewEvent["EventType"];
-                string eventKey = $"{eventType}";
-
-                if (ShouldProcessEvent(eventKey))
+                Logger.Log("USB fast event (Win32_DeviceChangeEvent)");
+                if (ShouldProcessEvent("usb"))
                 {
                     Thread.Sleep(500);
                     ProcessUsbDevices();
@@ -104,7 +133,24 @@ namespace MicroDude.Services
             }
             catch (Exception ex)
             {
-                Logger.Log($"Error in event handler: {ex.Message}");
+                Logger.Log($"Error in fast USB event handler: {ex.Message}");
+            }
+        }
+
+        private void PollWatcher_EventArrived(object sender, EventArrivedEventArgs e)
+        {
+            try
+            {
+                Logger.Log($"USB poll event ({e.NewEvent.ClassPath.ClassName})");
+                if (ShouldProcessEvent("usb"))
+                {
+                    Thread.Sleep(200);
+                    ProcessUsbDevices();
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Log($"Error in poll USB event handler: {ex.Message}");
             }
         }
 
@@ -351,8 +397,11 @@ namespace MicroDude.Services
 
         public void Dispose()
         {
-            _usbWatcher?.Stop();
-            _usbWatcher?.Dispose();
+            try { _fastWatcher?.Stop(); _fastWatcher?.Dispose(); }
+            catch (Exception ex) { Logger.Log($"Error disposing fast watcher: {ex.Message}"); }
+
+            try { _pollWatcher?.Stop(); _pollWatcher?.Dispose(); }
+            catch (Exception ex) { Logger.Log($"Error disposing poll watcher: {ex.Message}"); }
         }
     }
 

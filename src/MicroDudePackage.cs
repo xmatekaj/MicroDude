@@ -95,9 +95,15 @@ namespace MicroDude
 
         private void PerformMicrocontrollerCheck()
         {
-            if (!MicroDudeSettings.Default.AutoDetectUsb ||
-                !MicroDudeSettings.Default.AutoDetectMicrocontroller)
+            if (!MicroDudeSettings.Default.AutoDetectMicrocontroller)
                 return;
+
+            // When AutoDetectUsb is on, MCU detection is triggered by
+            // UsbDeviceService_UsbDeviceChanged as part of PerformProgrammersCheck.
+            // Running it here too would cause double detection on startup.
+            if (MicroDudeSettings.Default.AutoDetectUsb)
+                return;
+
             ThreadHelper.JoinableTaskFactory.RunAsync(async delegate
             {
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
@@ -370,6 +376,12 @@ namespace MicroDude
                             OutputPaneHandler.PrintTextToOutputPane($"Programmer connected: {programmer.Id}");
                             Logger.Log($"Programmer connected: {programmer.Id}");
                         }
+
+                        if (MicroDudeSettings.Default.AutoDetectUsb &&
+                            MicroDudeSettings.Default.AutoDetectMicrocontroller)
+                        {
+                            CheckMicrocontroller();
+                        }
                     }
 
                     if (e.DisconnectedProgrammers.Any())
@@ -380,11 +392,9 @@ namespace MicroDude
                             OutputPaneHandler.PrintTextToOutputPane($"Programmer disconnected: {programmer.Id}");
                             Logger.Log($"Programmer disconnected: {programmer.Id}");
                         }
-                    }
-                    
-                    if (e.CurrentlyConnectedProgrammerIds.Count == 0)
-                    {
-                        OutputPaneHandler.PrintTextToOutputPane("No programmers are currently connected.");
+
+                        if (e.CurrentlyConnectedProgrammerIds.Count == 0)
+                            OutputPaneHandler.PrintTextToOutputPane("No programmers are currently connected.");
                     }
                     // TODO:
                     // support multiple programmers
@@ -461,8 +471,24 @@ namespace MicroDude
         private void DetectCommandCallback(object sender, EventArgs e)
         {
             ThreadHelper.ThrowIfNotOnUIThread();
-            AvrDudeResult result = _avrDudeWrapper.GetSignature(MicroDudeSettings.Default.Programmer, "usb");
-            AvrDudeOutputParser.ParseSignatureOutput(result);
+
+            string programmer = _programmingStateService.DetectedProgrammer?.Id
+                ?? MicroDudeSettings.Default.Programmer;
+
+            if (string.IsNullOrEmpty(programmer))
+            {
+                OutputPaneHandler.PrintTextToOutputPane("No programmer configured. Connect a programmer or set one in Settings.");
+                return;
+            }
+
+            string port = _programmingStateService.Port ?? "usb";
+            AvrDudeResult result = _avrDudeWrapper.GetSignature(programmer, port);
+            var detectedMcu = AvrDudeOutputParser.ParseSignatureOutput(result);
+
+            // When there is no active project the MCU is unknown; adopt the detected one.
+            // Use Description ("ATmega328P") not Id ("m328p") — ATDF files are indexed by description.
+            if (detectedMcu != null && _programmingStateService.CurrentMicrocontroller == null)
+                _programmingStateService.CurrentDevice = detectedMcu.Description;
         }
 
         private void VerifyCommandCallback(object sender, EventArgs e)
@@ -487,7 +513,8 @@ namespace MicroDude
                     }
                     else
                     {
-                        OutputPaneHandler.PrintTextToOutputPane($"Verification failed!\n{result.Error}");
+                        string hint = AvrDudeOutputParser.DetectKnownError(result.Error);
+                        OutputPaneHandler.PrintTextToOutputPane(hint ?? $"Verification failed!\n{result.Error}");
                     }
                 }
             }
@@ -610,7 +637,8 @@ namespace MicroDude
                             }
                             else
                             {
-                                OutputPaneHandler.PrintTextToOutputPane($"Programming failed: {result.Error}");
+                                string hint = AvrDudeOutputParser.DetectKnownError(result.Error);
+                                OutputPaneHandler.PrintTextToOutputPane(hint ?? $"Programming failed: {result.Error}");
                             }
                         }
                         else

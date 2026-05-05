@@ -293,9 +293,6 @@ PURPOSE, MERCHANTABILITY, OR NON-INFRINGEMENT.
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
       <IncludeInVSIX>true</IncludeInVSIX>
     </Content>
-    <None Include="log4net.config">
-      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
-    </None>
     <None Include="packages.config" />
     <None Include="Properties\MicroDudeSettings.settings">
       <Generator>SettingsSingleFileGenerator</Generator>
