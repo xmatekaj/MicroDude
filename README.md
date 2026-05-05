@@ -59,8 +59,7 @@ Oscillator Window:<br>
 
 
 ## Support
-I've spent quite a lot of time to make it bug free and user friendly so if you find this project usefull you can show your appreciation and [BuyMeACoffee.com](https://buymeacoffee.com/matekaj) or [BuyCoffee.To](https://buycoffee.to/matekaj).
-
+If you find this project usefull you can show your appreciation and [BuyMeACoffee.com](https://buymeacoffee.com/matekaj).
 
 ## License
 [MIT](http://opensource.org/licenses/MIT)
