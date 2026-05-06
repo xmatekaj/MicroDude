@@ -52,9 +52,6 @@ Oscillator Window:<br>
 
 ## Supported versions (== Tested on)
 
-- [Atmel Studio v6.0.1996](https://ww1.microchip.com/downloads/archive/as6installer-6.0.1996.exe)
-- [Atmel Studio v6.1.2674](https://ww1.microchip.com/downloads/archive/AStudio61sp1_1.exe)
-- [Atmel Studio v6.2.1563](https://ww1.microchip.com/downloads/archive/AStudio6_2sp2_1563.exe)
 - [Atmel Studio v7.0.2389](https://ww1.microchip.com/downloads/en/DeviceDoc/installer-7.0.2389-full.exe)
 
 

@@ -14,6 +14,7 @@ namespace MicroDude.Output
         public const string MicroDude = "MicroDude.MicroDude";
         public const string Normal = "MicroDude.Normal";
 
+#pragma warning disable CS0649  // MEF assigns these fields at runtime via [Export]
         [Export(typeof(ClassificationTypeDefinition))]
         [Name(BuildText)]
         internal static ClassificationTypeDefinition BuildTextDefinition;
@@ -41,5 +42,6 @@ namespace MicroDude.Output
         [Export(typeof(ClassificationTypeDefinition))]
         [Name(Normal)]
         internal static ClassificationTypeDefinition NormalCommandDefinition;
+#pragma warning restore CS0649
     }
 }

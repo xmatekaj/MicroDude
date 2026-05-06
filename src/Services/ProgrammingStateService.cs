@@ -30,7 +30,6 @@ namespace MicroDude.Core
         private XmlParser _xmlParser;
         private Programmer _detectedProgrammer;
         private Dictionary<string, FileHashInfo> _fileHashes = new Dictionary<string, FileHashInfo>();
-        private DateTime _lastProgrammingTime;
         private MemoryUsageInfo _memoryUsage;
         private Microcontroller _currentMicrocontroller;
 
@@ -175,9 +174,20 @@ namespace MicroDude.Core
 
         private void UpdateDevice(string deviceName)
         {
-            if (string.IsNullOrEmpty(deviceName) || _xmlParser == null)
+            if (_xmlParser == null)
             {
-                Logger.Log("UpdateDevice: deviceName is empty or _xmlParser is null");
+                Logger.Log("UpdateDevice: _xmlParser is null");
+                return;
+            }
+
+            if (string.IsNullOrEmpty(deviceName))
+            {
+                Logger.Log("UpdateDevice: deviceName is empty, clearing current MCU");
+                _currentMicrocontroller = null;
+                _fuseBitsService?.UpdateDevice(null);
+                OnPropertyChanged(nameof(CurrentDevice));
+                OnPropertyChanged(nameof(CurrentMicrocontroller));
+                OnDeviceChanged(null);
                 return;
             }
 

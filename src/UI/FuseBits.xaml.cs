@@ -165,12 +165,12 @@ namespace MicroDude.UI
             foreach (var key in keys)
                 _manualCheckboxes[key] = new List<CheckBox>();
 
-            // Rows 1..8: bits 7 down to 0
+            // Rows 1..8: bits 7 down to 0 — Star so they fill the available height evenly
             for (int bit = 7; bit >= 0; bit--)
             {
                 int row = 8 - bit; // bit 7 → row 1, bit 0 → row 8
                 bool isLastRow = (bit == 0);
-                ManualBitsGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                ManualBitsGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
                 // Bit number cell
                 var bitCell = new Border

@@ -15,6 +15,7 @@ using System.Security.Cryptography;
 using System.Collections.Generic;
 using MicroDude.Properties;
 using System.Collections.Specialized;
+using MicroDude.Core;
 using MicroDude.Services;
 using System.Management;
 
@@ -75,11 +76,23 @@ namespace MicroDude.UI
                 {
                     _selectedProgrammer = value;
                     OnPropertyChanged();
+                    OnPropertyChanged(nameof(AutoDetectStatus));
                     if (_selectedProgrammer != null)
                     {
                         Programmer = _selectedProgrammer.Id;
                     }
                 }
+            }
+        }
+
+        public string AutoDetectStatus
+        {
+            get
+            {
+                var detected = ProgrammingStateService.Instance.DetectedProgrammer;
+                if (detected != null && SelectedProgrammer != null && detected.Id == SelectedProgrammer.Id)
+                    return $"Auto-detected: {detected.Id}";
+                return string.Empty;
             }
         }
 
@@ -198,6 +211,15 @@ namespace MicroDude.UI
             }
         }
 
+        public string Version
+        {
+            get
+            {
+                var v = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
+                return v.ToString(3); // Major.Minor.Build
+            }
+        }
+
         private List<string> _recentlyUsedProgrammers;
         public List<string> RecentlyUsedProgrammers
         {
@@ -224,11 +246,17 @@ namespace MicroDude.UI
             LoadProgrammers();
             InitializeProgrammersDisplay();
 
-            // If we have a selected programmer, update port selection
-            if (SelectedProgrammer != null)
+            // If a programmer is auto-detected (USB connected), prefer it over the saved setting
+            var detected = ProgrammingStateService.Instance.DetectedProgrammer;
+            if (detected != null)
             {
-                UpdatePortSelection(SelectedProgrammer);
+                var match = ProgrammersDisplay.OfType<Programmer>().FirstOrDefault(p => p.Id == detected.Id);
+                if (match != null)
+                    SelectedProgrammer = match;
             }
+
+            if (SelectedProgrammer != null)
+                UpdatePortSelection(SelectedProgrammer);
         }
 
         private void InitializeAvrDudePath()

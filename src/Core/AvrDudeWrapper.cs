@@ -123,6 +123,18 @@ namespace MicroDude.Core
             return ExecuteCommand(arguments);
         }
 
+        public AvrDudeResult ReadLockBits(string partNo, string programmer, string port)
+        {
+            string arguments = string.Format("-p {0} -c {1} -P {2} -U lock:r:-:h", partNo, programmer, port);
+            return ExecuteCommand(arguments);
+        }
+
+        public AvrDudeResult WriteLockBits(string partNo, string programmer, string port, string value)
+        {
+            string arguments = string.Format("-p {0} -c {1} -P {2} -U lock:w:{3}:m", partNo, programmer, port, value);
+            return ExecuteCommand(arguments);
+        }
+
         public AvrDudeResult CalibrateOscillator(string partNo, string programmer, string port)
         {
             string arguments = string.Format("-p {0} -c {1} -P {2} -O", partNo, programmer, port);

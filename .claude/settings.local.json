@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(Remove-Item \"d:\\\\dev\\\\MicroDude\\\\src\\\\UI\\\\FuseBits.xaml.cs.tmp.6736.1777924317254\" -Force)",
+      "Bash(MSBuild.exe src/MicroDude.csproj /p:Configuration=Debug /v:minimal)",
+      "PowerShell(& \"C:\\\\Program Files \\(x86\\)\\\\MSBuild\\\\14.0\\\\Bin\\\\MSBuild.exe\" \"d:\\\\dev\\\\MicroDude\\\\src\\\\MicroDude.csproj\" /p:Configuration=Debug /v:minimal 2>&1)",
+      "Bash(msbuild src/MicroDude.csproj /t:Build /p:Configuration=Debug /v:minimal)",
+      "PowerShell(& \"C:\\\\Program Files \\(x86\\)\\\\Microsoft Visual Studio\\\\2019\\\\BuildTools\\\\MSBuild\\\\Current\\\\Bin\\\\MSBuild.exe\" \"d:\\\\dev\\\\MicroDude\\\\src\\\\MicroDude.csproj\" /t:Build /p:Configuration=Debug /v:minimal 2>&1)"
+    ]
+  }
+}

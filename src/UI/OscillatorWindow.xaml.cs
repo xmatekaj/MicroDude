@@ -2,6 +2,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using MicroDude.Core;
+using MicroDude.Parsers;
 using MicroDude.Services;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
@@ -296,6 +297,29 @@ namespace MicroDude.UI
             };
         }
 
+        private bool TryDetectAndApplyMcu()
+        {
+            var parameters = _programmingState.GetProgrammingParameters();
+            if (string.IsNullOrEmpty(parameters.ProgrammerName))
+            {
+                MessageBox.Show("No programmer available. Connect a programmer and try again.",
+                    "No Programmer", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+
+            var result = _avrDudeWrapper.GetSignature(parameters.ProgrammerName, parameters.Port);
+            var mcu = AvrDudeOutputParser.ParseSignatureOutput(result);
+            if (mcu == null)
+            {
+                MessageBox.Show("Could not detect microcontroller. Check programmer connection.",
+                    "Detection Failed", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+
+            _programmingState.CurrentDevice = mcu.Description;
+            return _programmingState.CurrentMicrocontroller != null;
+        }
+
         private void ReadSettings_Click(object sender, RoutedEventArgs e)
         {
             try
@@ -303,6 +327,15 @@ namespace MicroDude.UI
                 ResetButtonAppearance();
                 Read.IsEnabled = false;
                 _activeButton = Read;
+
+                if (_programmingState.CurrentMicrocontroller == null)
+                {
+                    if (!TryDetectAndApplyMcu())
+                    {
+                        ShowButtonFeedback(false, "Not Ready");
+                        return;
+                    }
+                }
 
                 if (!_programmingState.IsReadyToProgram())
                 {
@@ -416,6 +449,15 @@ namespace MicroDude.UI
                 ResetButtonAppearance();
                 Write.IsEnabled = false;
                 _activeButton = Write;
+
+                if (_programmingState.CurrentMicrocontroller == null)
+                {
+                    if (!TryDetectAndApplyMcu())
+                    {
+                        ShowButtonFeedback(false, "Not Ready");
+                        return;
+                    }
+                }
 
                 if (!_programmingState.IsReadyToProgram())
                 {

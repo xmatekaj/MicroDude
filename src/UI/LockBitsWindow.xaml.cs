@@ -1,470 +1,658 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
-using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using System.Text.RegularExpressions;
 using MicroDude.Core;
 using MicroDude.Models;
+using MicroDude.Parsers;
 
 namespace MicroDude.UI
 {
     public partial class LockBitsWindow : Window
     {
-        private readonly AvrDudeWrapper _avrDudeWrapper;
         private readonly ProgrammingStateService _programmingState;
-        private readonly Style _originalWriteStyle;
-        private readonly Style _originalReadStyle;
-        private readonly Brush _originalWriteBackground;
-        private readonly Brush _originalWriteForeground;
-        private readonly Brush _originalReadBackground;
-        private readonly Brush _originalReadForeground;
-        private const string WRITE_BUTTON_CONTENT = "Write";
-        private const string READ_BUTTON_CONTENT = "Read";
-        private readonly System.Windows.Threading.DispatcherTimer _writeButtonTimer;
-        private readonly System.Windows.Threading.DispatcherTimer _readButtonTimer;
+        private readonly AvrDudeWrapper _avrDudeWrapper;
         private bool _isUpdatingUI;
 
-        private class LockBitsConfig
+        // Manual tab: bit checkboxes (bit index = Tag)
+        private List<CheckBox> _manualCheckboxes = new List<CheckBox>();
+
+        // Manual tab: hex TextBox
+        private TextBox _lockValueBox;
+
+        // Feature tab: generated controls with bitfield context
+        private readonly List<LockControlInfo> _lockControls = new List<LockControlInfo>();
+
+        // ─── Inner types ──────────────────────────────────────────────────────
+
+        private class LockControlTag
         {
-            public byte LPM { get; set; }     // Flash Protection Mode
-            public byte BLB { get; set; }     // Boot Lock Bits
-            public byte LB { get; set; }      // Lock Bits
-            public string Description { get; set; }
+            public Bitfield Bitfield;
         }
+
+        private class LockControlInfo
+        {
+            public Bitfield Bitfield;
+            public Control Control;
+        }
+
+        // ─── Constructor ──────────────────────────────────────────────────────
 
         public LockBitsWindow()
         {
+            InitializeComponent();
+            _programmingState = ProgrammingStateService.Instance;
+
+            string dir = System.IO.Path.GetDirectoryName(GetType().Assembly.Location);
+            _avrDudeWrapper = new AvrDudeWrapper(
+                System.IO.Path.Combine(dir, "AvrDude", "avrdude.exe"),
+                System.IO.Path.Combine(dir, "AvrDude", "avrdude.conf"));
+
+            InitializeLockControls();
+        }
+
+        // ─── Initialization ───────────────────────────────────────────────────
+
+        private void InitializeLockControls()
+        {
             try
             {
-                InitializeComponent();
-                _programmingState = ProgrammingStateService.Instance;
-                string extensionDirectory = System.IO.Path.GetDirectoryName(GetType().Assembly.Location);
-                string avrDudeExePath = System.IO.Path.Combine(extensionDirectory, "AvrDude", "avrdude.exe");
-                string avrDudeConfigPath = System.IO.Path.Combine(extensionDirectory, "AvrDude", "avrdude.conf");
-                _avrDudeWrapper = new AvrDudeWrapper(avrDudeExePath, avrDudeConfigPath);
+                var mcu = _programmingState.CurrentMicrocontroller;
+                if (mcu == null || mcu.LockbitRegisters == null || mcu.LockbitRegisters.Count == 0)
+                {
+                    ShowNoMcuPlaceholder();
+                    return;
+                }
 
-                // Store original button states
-                _originalWriteStyle = Write.Style;
-                _originalWriteBackground = Write.Background;
-                _originalWriteForeground = Write.Foreground;
+                _manualCheckboxes.Clear();
+                _lockControls.Clear();
 
-                _originalReadStyle = Read.Style;
-                _originalReadBackground = Read.Background;
-                _originalReadForeground = Read.Foreground;
-
-                // Initialize timers
-                _writeButtonTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
-                _writeButtonTimer.Tick += (s, e) => ResetButtonAppearance(Write, WRITE_BUTTON_CONTENT);
-
-                _readButtonTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
-                _readButtonTimer.Tick += (s, e) => ResetButtonAppearance(Read, READ_BUTTON_CONTENT);
-
-                InitializeUI();
-                UpdateCurrentConfigText();
-
-                //if (_programmer == null)
-                //{
-                //    Write.IsEnabled = false;
-                //    Read.IsEnabled = false;
-                //    Write.ToolTip = "Programmer not available";
-                //    Read.ToolTip = "Programmer not available";
-                //}
+                // Use the first lockbit register (all AVRs have exactly one)
+                var reg = mcu.LockbitRegisters[0];
+                SetupFeaturePanel(reg, mcu);
+                SetupManualGrid(reg);
             }
             catch (Exception ex)
             {
-                Logger.Log($"Error initializing LockBitsWindow: {ex}");
-                MessageBox.Show($"Error initializing Lock Bits window: {ex.Message}", "Initialization Error", MessageBoxButton.OK, MessageBoxImage.Warning);
+                Logger.Log($"InitializeLockControls error: {ex.Message}");
+                MessageBox.Show($"Error initializing lock bit controls: {ex.Message}",
+                    "Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
 
-        private void InitializeUI()
+        private void ShowNoMcuPlaceholder()
         {
-            // Initialize Boot Section Size ComboBox
-            BootSectionSize.Items.Clear();
-            BootSectionSize.Items.Add(new ComboBoxItem { Content = "512 words" });
-            BootSectionSize.Items.Add(new ComboBoxItem { Content = "1024 words" });
-            BootSectionSize.Items.Add(new ComboBoxItem { Content = "2048 words" });
-            BootSectionSize.Items.Add(new ComboBoxItem { Content = "4096 words" });
-            BootSectionSize.SelectedIndex = 0;
+            string msg = "No microcontroller selected.\nClick \"Read\" to auto-detect from connected device.";
 
-            // Set default selections for protection modes
-            var firstFlashOption = FlashProtectionPanel.Children.OfType<RadioButton>().FirstOrDefault();
-            if (firstFlashOption != null) firstFlashOption.IsChecked = true;
-
-            var firstEepromOption = EepromProtectionPanel.Children.OfType<RadioButton>().FirstOrDefault();
-            if (firstEepromOption != null) firstEepromOption.IsChecked = true;
-
-            // Hook up event handlers
-            foreach (RadioButton rb in FlashProtectionPanel.Children.OfType<RadioButton>())
+            ManualBitsGrid.Children.Clear();
+            ManualBitsGrid.RowDefinitions.Clear();
+            ManualBitsGrid.ColumnDefinitions.Clear();
+            var tb1 = new TextBlock
             {
-                rb.Checked += Protection_Changed;
-            }
-            foreach (RadioButton rb in EepromProtectionPanel.Children.OfType<RadioButton>())
+                Text = msg,
+                FontSize = 11,
+                FontStyle = FontStyles.Italic,
+                Foreground = new SolidColorBrush(Color.FromRgb(0x77, 0x77, 0x77)),
+                TextWrapping = TextWrapping.Wrap,
+                TextAlignment = TextAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(20)
+            };
+            ManualBitsGrid.Children.Add(tb1);
+
+            FeaturePanel.Children.Clear();
+            FeaturePanel.Children.Add(new TextBlock
             {
-                rb.Checked += Protection_Changed;
-            }
-            BootSectionEnabled.Checked += Protection_Changed;
-            BootSectionEnabled.Unchecked += Protection_Changed;
-            BootSectionSize.SelectionChanged += Protection_Changed;
-            BootSectionProtection.Checked += Protection_Changed;
-            BootSectionProtection.Unchecked += Protection_Changed;
+                Text = msg,
+                FontSize = 11,
+                FontStyle = FontStyles.Italic,
+                Foreground = new SolidColorBrush(Color.FromRgb(0x77, 0x77, 0x77)),
+                TextWrapping = TextWrapping.Wrap,
+                TextAlignment = TextAlignment.Center,
+                Margin = new Thickness(20)
+            });
         }
 
-        private void Protection_Changed(object sender, EventArgs e)
+        private void SetupFeaturePanel(LockbitRegister reg, Microcontroller mcu)
         {
-            if (!_isUpdatingUI)
-            {
-                UpdateCurrentConfigText();
-            }
-        }
+            FeaturePanel.Children.Clear();
 
-        private LockBitsConfig GetCurrentConfiguration()
-        {
-            byte lpm = 0;
-            byte blb = 0;
-            byte lb = 0;
-
-            // Get Flash Protection Mode
-            var selectedFlash = FlashProtectionPanel.Children.OfType<RadioButton>()
-                .FirstOrDefault(rb => rb.IsChecked == true);
-            if (selectedFlash != null)
+            if (reg.Bitfields == null || reg.Bitfields.Count == 0)
             {
-                lpm = (byte)FlashProtectionPanel.Children.OfType<RadioButton>().ToList().IndexOf(selectedFlash);
-            }
-
-            // Get EEPROM Protection Mode
-            var selectedEeprom = EepromProtectionPanel.Children.OfType<RadioButton>()
-                .FirstOrDefault(rb => rb.IsChecked == true);
-            if (selectedEeprom != null)
-            {
-                blb |= (byte)(EepromProtectionPanel.Children.OfType<RadioButton>().ToList().IndexOf(selectedEeprom) << 2);
-            }
-
-            // Get Boot Section Configuration
-            if (BootSectionEnabled.IsChecked == true)
-            {
-                lb |= 0x04;  // Enable Boot Section
-                lb |= (byte)(BootSectionSize.SelectedIndex << 2);  // Boot Size
-                if (BootSectionProtection.IsChecked == true)
+                FeaturePanel.Children.Add(new TextBlock
                 {
-                    lb |= 0x02;  // Boot Section Protection
-                }
+                    Text = "No bitfield definitions available.",
+                    FontSize = 11,
+                    FontStyle = FontStyles.Italic,
+                    Foreground = new SolidColorBrush(Color.FromRgb(0x77, 0x77, 0x77)),
+                    TextWrapping = TextWrapping.Wrap
+                });
+                return;
             }
 
-            return new LockBitsConfig
+            var ordered = reg.Bitfields
+                .OrderByDescending(b => GetHighestBit(b.Mask))
+                .ToList();
+
+            foreach (var bitfield in ordered)
             {
-                LPM = lpm,
-                BLB = blb,
-                LB = lb,
-                Description = GetConfigurationDescription()
+                ValueGroup vg = null;
+                if (!string.IsNullOrEmpty(bitfield.ValueGroupName))
+                    mcu.ValueGroups.TryGetValue(bitfield.ValueGroupName, out vg);
+
+                var tag = new LockControlTag { Bitfield = bitfield };
+                FeaturePanel.Children.Add(vg != null && vg.Values.Count > 0
+                    ? BuildFeatureComboItem(bitfield, vg, tag)
+                    : BuildFeatureCheckBoxItem(bitfield, tag));
+            }
+        }
+
+        private UIElement BuildFeatureComboItem(Bitfield bitfield, ValueGroup vg, LockControlTag tag)
+        {
+            var border = new Border
+            {
+                Background = Brushes.White,
+                BorderBrush = new SolidColorBrush(Color.FromRgb(0xDD, 0xDD, 0xDD)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(2),
+                Padding = new Thickness(7, 5, 7, 5),
+                Margin = new Thickness(0, 0, 0, 5)
+            };
+
+            var stack = new StackPanel();
+            stack.Children.Add(new TextBlock
+            {
+                Text = bitfield.Caption ?? bitfield.Name,
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 2)
+            });
+
+            var combo = new ComboBox
+            {
+                Tag = tag,
+                FontSize = 12,
+                HorizontalAlignment = HorizontalAlignment.Stretch
+            };
+
+            foreach (var val in vg.Values.OrderBy(v => v.Value))
+            {
+                combo.Items.Add(new ComboBoxItem
+                {
+                    Content = val.Caption ?? val.Name,
+                    Tag = val.Value,
+                    ToolTip = $"Value: 0x{val.Value:X2}"
+                });
+            }
+
+            combo.SelectionChanged += FeatureCombo_SelectionChanged;
+            stack.Children.Add(combo);
+            border.Child = stack;
+
+            _lockControls.Add(new LockControlInfo { Bitfield = bitfield, Control = combo });
+            return border;
+        }
+
+        private UIElement BuildFeatureCheckBoxItem(Bitfield bitfield, LockControlTag tag)
+        {
+            var border = new Border
+            {
+                Background = Brushes.White,
+                BorderBrush = new SolidColorBrush(Color.FromRgb(0xDD, 0xDD, 0xDD)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(2),
+                Padding = new Thickness(7, 5, 7, 5),
+                Margin = new Thickness(0, 0, 0, 5)
+            };
+
+            var cb = new CheckBox
+            {
+                Content = bitfield.Caption ?? bitfield.Name,
+                Tag = tag,
+                FontSize = 12,
+                Margin = new Thickness(0, 2, 0, 0),
+                ToolTip = $"Mask: 0x{bitfield.Mask:X2}"
+            };
+            cb.Checked += FeatureCheckBox_Changed;
+            cb.Unchecked += FeatureCheckBox_Changed;
+
+            border.Child = cb;
+            _lockControls.Add(new LockControlInfo { Bitfield = bitfield, Control = cb });
+            return border;
+        }
+
+        private void SetupManualGrid(LockbitRegister reg)
+        {
+            ManualBitsGrid.Children.Clear();
+            ManualBitsGrid.RowDefinitions.Clear();
+            ManualBitsGrid.ColumnDefinitions.Clear();
+
+            // Column 0: bit numbers (auto), Column 1: bit items (*)
+            ManualBitsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            ManualBitsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            // Row 0: header
+            ManualBitsGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            ManualBitsGrid.Children.Add(CreateHeaderCell("#", 0, 0, isLastCol: false));
+            string caption = !string.IsNullOrEmpty(reg.Caption) ? reg.Caption : reg.Name;
+            ManualBitsGrid.Children.Add(CreateHeaderCell(caption, 0, 1, isLastCol: true));
+
+            _manualCheckboxes = new List<CheckBox>();
+
+            // Rows 1–8: bits 7 down to 0 — Star so they fill the available height evenly
+            for (int bit = 7; bit >= 0; bit--)
+            {
+                int row = 8 - bit;
+                bool isLastRow = bit == 0;
+                ManualBitsGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+                // Bit number cell
+                var bitCell = new Border
+                {
+                    Background = new SolidColorBrush(Color.FromRgb(0xF3, 0xF3, 0xF5)),
+                    BorderBrush = new SolidColorBrush(Color.FromRgb(0xCC, 0xCC, 0xCC)),
+                    BorderThickness = new Thickness(0, 0, 1, isLastRow ? 0 : 1),
+                    Child = new TextBlock
+                    {
+                        Text = bit.ToString(),
+                        FontFamily = new FontFamily("Consolas"),
+                        FontSize = 13,
+                        FontWeight = FontWeights.Bold,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Foreground = new SolidColorBrush(Color.FromRgb(0x44, 0x44, 0x55)),
+                        Margin = new Thickness(8, 0, 8, 0)
+                    }
+                };
+                Grid.SetRow(bitCell, row);
+                Grid.SetColumn(bitCell, 0);
+                ManualBitsGrid.Children.Add(bitCell);
+
+                Bitfield bitfield = reg.Bitfields != null
+                    ? reg.Bitfields.FirstOrDefault(b => (b.Mask & (1 << bit)) != 0)
+                    : null;
+
+                var item = BuildManualBitItem(bit, bitfield, _manualCheckboxes, isLastRow);
+                Grid.SetRow(item, row);
+                Grid.SetColumn(item, 1);
+                ManualBitsGrid.Children.Add(item);
+            }
+
+            // Wire up hex TextBox
+            _lockValueBox = LockBitsValue;
+            _lockValueBox.Tag = "lock";
+            _lockValueBox.Text = "FF";
+            _lockValueBox.TextChanged -= LockValue_TextChanged;
+            _lockValueBox.TextChanged += LockValue_TextChanged;
+        }
+
+        private UIElement BuildManualBitItem(int bit, Bitfield bitfield,
+            List<CheckBox> checkboxes, bool isLastRow)
+        {
+            bool isSingleBit = bitfield != null && CountBitsInMask(bitfield.Mask) == 1;
+            string name;
+            string description = null;
+
+            if (bitfield == null)
+            {
+                name = $"Bit {bit}";
+            }
+            else if (isSingleBit)
+            {
+                name = bitfield.Name;
+                if (!string.IsNullOrEmpty(bitfield.Caption) && bitfield.Caption != bitfield.Name)
+                    description = bitfield.Caption;
+            }
+            else
+            {
+                name = $"{bitfield.Name}  [bit {bit}]";
+            }
+
+            var cb = new CheckBox
+            {
+                Tag = bit,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0),
+                ToolTip = bitfield != null ? $"mask: 0x{bitfield.Mask:X2}" : $"Bit {bit}"
+            };
+            cb.Content = new TextBlock
+            {
+                Text = name,
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                TextWrapping = TextWrapping.Wrap
+            };
+            cb.Checked += ManualCheckBox_Changed;
+            cb.Unchecked += ManualCheckBox_Changed;
+            checkboxes.Add(cb);
+
+            var stack = new StackPanel();
+            stack.Children.Add(cb);
+
+            if (!string.IsNullOrWhiteSpace(description))
+            {
+                stack.Children.Add(new TextBlock
+                {
+                    Text = description,
+                    FontSize = 11,
+                    Foreground = new SolidColorBrush(Color.FromRgb(0x66, 0x66, 0x66)),
+                    Margin = new Thickness(20, 1, 0, 0),
+                    TextWrapping = TextWrapping.Wrap
+                });
+            }
+
+            return new Border
+            {
+                Background = Brushes.White,
+                BorderBrush = new SolidColorBrush(Color.FromRgb(0xDD, 0xDD, 0xDD)),
+                BorderThickness = new Thickness(0, 0, 0, isLastRow ? 0 : 1),
+                Padding = new Thickness(6, 5, 6, 5),
+                Child = stack
             };
         }
 
-        private void UpdateUIFromLockBits(Dictionary<string, byte> fuseValues)
+        private UIElement CreateHeaderCell(string text, int row, int col, bool isLastCol)
+        {
+            var border = new Border
+            {
+                Background = new SolidColorBrush(Color.FromRgb(0xEB, 0xEB, 0xEF)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(0xCC, 0xCC, 0xCC)),
+                BorderThickness = new Thickness(0, 0, isLastCol ? 0 : 1, 1),
+                Child = new TextBlock
+                {
+                    Text = text,
+                    FontSize = 12,
+                    FontWeight = FontWeights.SemiBold,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Foreground = new SolidColorBrush(Color.FromRgb(0x22, 0x22, 0x22)),
+                    Padding = new Thickness(4, 5, 4, 5)
+                }
+            };
+            Grid.SetRow(border, row);
+            Grid.SetColumn(border, col);
+            return border;
+        }
+
+        // ─── Event handlers ───────────────────────────────────────────────────
+
+        private void FeatureCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_isUpdatingUI) return;
+            var combo = (ComboBox)sender;
+            if (combo.SelectedItem == null) return;
+
+            var tag = (LockControlTag)combo.Tag;
+            byte fieldValue = (byte)((ComboBoxItem)combo.SelectedItem).Tag;
+            ApplyLockValue(InsertBitfieldValue(GetCurrentLockValue(), tag.Bitfield.Mask, fieldValue));
+        }
+
+        private void FeatureCheckBox_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_isUpdatingUI) return;
+            var cb = (CheckBox)sender;
+            var tag = (LockControlTag)cb.Tag;
+            byte fieldValue = cb.IsChecked == true ? (byte)1 : (byte)0;
+            ApplyLockValue(InsertBitfieldValue(GetCurrentLockValue(), tag.Bitfield.Mask, fieldValue));
+        }
+
+        private void ManualCheckBox_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_isUpdatingUI) return;
+            var cb = (CheckBox)sender;
+            int bit = (int)cb.Tag;
+            byte current = GetCurrentLockValue();
+            if (cb.IsChecked == true)
+                current |= (byte)(1 << bit);
+            else
+                current &= (byte)~(1 << bit);
+            ApplyLockValue(current);
+        }
+
+        private void LockValue_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (_isUpdatingUI) return;
+            var tb = (TextBox)sender;
+            byte value;
+            if (byte.TryParse(tb.Text, NumberStyles.HexNumber, null, out value))
+                ApplyLockValue(value);
+        }
+
+        // ─── Central update ───────────────────────────────────────────────────
+
+        private void ApplyLockValue(byte value)
         {
             _isUpdatingUI = true;
             try
             {
-                if (!fuseValues.ContainsKey("lockb"))
+                if (_lockValueBox != null)
+                    _lockValueBox.Text = value.ToString("X2");
+
+                foreach (var cb in _manualCheckboxes)
                 {
-                    Logger.Log("Lock bits value not found in parsed values");
-                    return;
+                    int bit = (int)cb.Tag;
+                    cb.IsChecked = (value & (1 << bit)) != 0;
                 }
 
-                byte lockBits = fuseValues["lockb"];
-
-                // Update Flash Protection Mode
-                byte lpmValue = (byte)(lockBits & 0x03);
-                var flashButtons = FlashProtectionPanel.Children.OfType<RadioButton>().ToList();
-                if (lpmValue < flashButtons.Count)
+                foreach (var info in _lockControls)
                 {
-                    flashButtons[lpmValue].IsChecked = true;
-                }
+                    byte fieldVal = ExtractBitfieldValue(value, info.Bitfield.Mask);
 
-                // Update EEPROM Protection Mode
-                byte blbValue = (byte)((lockBits >> 2) & 0x03);
-                var eepromButtons = EepromProtectionPanel.Children.OfType<RadioButton>().ToList();
-                if (blbValue < eepromButtons.Count)
-                {
-                    eepromButtons[blbValue].IsChecked = true;
-                }
-
-                // Update Boot Section Configuration
-                bool bootEnabled = (lockBits & 0x04) != 0;
-                BootSectionEnabled.IsChecked = bootEnabled;
-
-                if (bootEnabled)
-                {
-                    int bootSize = (lockBits >> 2) & 0x03;
-                    if (bootSize < BootSectionSize.Items.Count)
+                    var combo = info.Control as ComboBox;
+                    if (combo != null)
                     {
-                        BootSectionSize.SelectedIndex = bootSize;
+                        combo.SelectedIndex = -1;
+                        for (int i = 0; i < combo.Items.Count; i++)
+                        {
+                            if ((byte)((ComboBoxItem)combo.Items[i]).Tag == fieldVal)
+                            {
+                                combo.SelectedIndex = i;
+                                break;
+                            }
+                        }
+                        continue;
                     }
-
-                    BootSectionProtection.IsChecked = (lockBits & 0x02) != 0;
+                    var fcb = info.Control as CheckBox;
+                    if (fcb != null)
+                        fcb.IsChecked = fieldVal != 0;
                 }
-
-                UpdateCurrentConfigText();
-                ActualLockBitsText.Text = $"Lock Bits: 0x{lockBits:X2}\n" +
-                                        GetLockBitsDescription(lockBits);
             }
             finally
             {
                 _isUpdatingUI = false;
             }
+
+            if (StatusLock != null)
+                StatusLock.Text = $"Lock: 0x{value:X2}";
         }
 
-        private string GetLockBitsDescription(byte lockBits)
+        // ─── Read / Write ─────────────────────────────────────────────────────
+
+        private void Read_Click(object sender, RoutedEventArgs e)
         {
-            var description = new StringBuilder();
-            description.AppendLine("\nLock Bits Breakdown:");
-
-            // Flash Protection
-            byte lpm = (byte)(lockBits & 0x03);
-            description.AppendLine($"Flash Protection (LPM): {GetFlashProtectionDescription(lpm)}");
-
-            // EEPROM Protection
-            byte blb = (byte)((lockBits >> 2) & 0x03);
-            description.AppendLine($"EEPROM Protection (BLB): {GetEepromProtectionDescription(blb)}");
-
-            // Boot Section
-            if ((lockBits & 0x04) != 0)
-            {
-                int bootSize = (lockBits >> 2) & 0x03;
-                description.AppendLine($"Boot Section: Enabled");
-                description.AppendLine($"Boot Size: {GetBootSizeDescription(bootSize)}");
-                description.AppendLine($"Boot Protection: {((lockBits & 0x02) != 0 ? "Enabled" : "Disabled")}");
-            }
-            else
-            {
-                description.AppendLine("Boot Section: Disabled");
-            }
-
-            return description.ToString();
-        }
-
-        private string GetFlashProtectionDescription(byte mode)
-        {
-            switch (mode)
-            {
-                case 0: return "No Protection";
-                case 1: return "Programming Disabled";
-                case 2: return "Programming and Verification Disabled";
-                default: return "Unknown Protection Mode";
-            }
-        }
-
-        private string GetEepromProtectionDescription(byte mode)
-        {
-            switch (mode)
-            {
-                case 0: return "No Protection";
-                case 1: return "Programming Disabled";
-                default: return "Unknown Protection Mode";
-            }
-        }
-
-        private string GetBootSizeDescription(int size)
-        {
-            switch (size)
-            {
-                case 0: return "512 words";
-                case 1: return "1024 words";
-                case 2: return "2048 words";
-                case 3: return "4096 words";
-                default: return "Unknown Size";
-            }
-        }
-
-        private Dictionary<string, byte> ParseFuseValues(string output)
-        {
-            var fuseValues = new Dictionary<string, byte>();
-            Logger.Log($"Parsing fuse values from output: {output}");
-
             try
             {
-                // Look for lock bits value in the output
-                var match = Regex.Match(output, @"lockb\s*=\s*0x([0-9A-Fa-f]{2})");
-                if (match.Success)
+                if (_programmingState.CurrentMicrocontroller == null)
                 {
-                    fuseValues["lockb"] = Convert.ToByte(match.Groups[1].Value, 16);
-                    Logger.Log($"Found lock bits value: 0x{fuseValues["lockb"]:X2}");
+                    if (!TryDetectAndApplyMcu())
+                        return;
+                }
+
+                if (!_programmingState.IsReadyToProgram())
+                {
+                    MessageBox.Show("Device or programmer not ready.", "Warning",
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+
+                var p = _programmingState.GetProgrammingParameters();
+                var result = _avrDudeWrapper.ReadLockBits(p.DeviceName, p.ProgrammerName, p.Port);
+
+                if (result.Success)
+                {
+                    string combined = (result.Output ?? "") + "\n" + (result.Error ?? "");
+                    byte lockVal;
+                    if (ParseLockBitsOutput(combined, out lockVal))
+                    {
+                        ApplyLockValue(lockVal);
+                        OutputPaneHandler.PrintTextToOutputPane($"Lock bits read: 0x{lockVal:X2}");
+                    }
+                    else
+                    {
+                        OutputPaneHandler.PrintTextToOutputPane(
+                            "Could not parse lock bits from avrdude output.\n" +
+                            $"Output: {result.Output}\nError: {result.Error}");
+                    }
+                }
+                else
+                {
+                    string hint = AvrDudeOutputParser.DetectKnownError(result.Error);
+                    OutputPaneHandler.PrintTextToOutputPane(hint ?? $"Failed to read lock bits: {result.Error}");
                 }
             }
             catch (Exception ex)
             {
-                Logger.Log($"Error parsing fuse values: {ex.Message}");
+                Logger.Log($"Error reading lock bits: {ex.Message}");
+                MessageBox.Show($"Error reading lock bits: {ex.Message}",
+                    "Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
-
-            return fuseValues;
-        }
-
-        private void UpdateCurrentConfigText()
-        {
-            var config = GetCurrentConfiguration();
-            CurrentConfigText.Text = config.Description;
-            ActualLockBitsText.Text = $"Lock Bits: 0x{config.LB:X2}\n" +
-                                    GetLockBitsDescription(config.LB);
-        }
-
-        private void ShowButtonFeedback(Button button, bool success, string message)
-        {
-            var timer = button == Write ? _writeButtonTimer : _readButtonTimer;
-            timer.Stop();
-
-            button.Content = message;
-            button.Background = new SolidColorBrush(success ? Colors.LightGreen : Colors.LightPink);
-            button.Foreground = new SolidColorBrush(Colors.Black);
-
-            timer.Start();
-            button.IsEnabled = true;
-        }
-
-        private void ResetButtonAppearance(Button button, string content)
-        {
-            button.Style = button == Write ? _originalWriteStyle : _originalReadStyle;
-            button.Background = button == Write ? _originalWriteBackground : _originalReadBackground;
-            button.Foreground = button == Write ? _originalWriteForeground : _originalReadForeground;
-            button.Content = content;
-            button.IsEnabled = true;
         }
 
         private void Write_Click(object sender, RoutedEventArgs e)
         {
             try
             {
-                Write.IsEnabled = false;
-                ResetButtonAppearance(Read, READ_BUTTON_CONTENT);
-                _readButtonTimer.Stop();
+                if (_programmingState.CurrentMicrocontroller == null)
+                {
+                    if (!TryDetectAndApplyMcu())
+                        return;
+                }
 
                 if (!_programmingState.IsReadyToProgram())
                 {
-                    ShowButtonFeedback(Write, false, "Not Ready");
+                    MessageBox.Show("Device or programmer not ready.", "Warning",
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
                 }
 
-                var config = GetCurrentConfiguration();
-                var parameters = _programmingState.GetProgrammingParameters();
-
-                var result = _avrDudeWrapper.WriteFuses(
-                    parameters.DeviceName,
-                    parameters.ProgrammerName,
-                    parameters.Port,
-                    null,  // Don't write low fuse
-                    null,  // Don't write high fuse
-                    $"0x{config.LB:X2}");  // Write lock bits
+                byte value = GetCurrentLockValue();
+                var p = _programmingState.GetProgrammingParameters();
+                var result = _avrDudeWrapper.WriteLockBits(p.DeviceName, p.ProgrammerName, p.Port, $"0x{value:X2}");
 
                 if (result.Success)
-                {
-                    OutputPaneHandler.PrintTextToOutputPane($"Lock bits configuration applied successfully");
-                    ShowButtonFeedback(Write, true, "Success!");
-                }
+                    OutputPaneHandler.PrintTextToOutputPane($"Lock bits written: 0x{value:X2}");
                 else
                 {
-                    OutputPaneHandler.PrintTextToOutputPane($"Failed to write lock bits: {result.Error}");
-                    ShowButtonFeedback(Write, false, "Failed!");
+                    string hint = AvrDudeOutputParser.DetectKnownError(result.Error);
+                    OutputPaneHandler.PrintTextToOutputPane(hint ?? $"Failed to write lock bits: {result.Error}");
                 }
             }
             catch (Exception ex)
             {
-                OutputPaneHandler.PrintTextToOutputPane($"Error applying lock bits: {ex.Message}");
-                ShowButtonFeedback(Write, false, "Error!");
+                Logger.Log($"Error writing lock bits: {ex.Message}");
+                MessageBox.Show($"Error writing lock bits: {ex.Message}",
+                    "Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
-        }
-
-        private void Read_Click(object sender, RoutedEventArgs e)
-        {
-            try
-            {
-                Read.IsEnabled = false;
-                ResetButtonAppearance(Write, WRITE_BUTTON_CONTENT);
-                _writeButtonTimer.Stop();
-
-                if (!_programmingState.IsReadyToProgram())
-                {
-                    ShowButtonFeedback(Read, false, "Not Ready");
-                    return;
-                }
-
-                var parameters = _programmingState.GetProgrammingParameters();
-                var result = _avrDudeWrapper.ReadFuses(
-                    parameters.DeviceName,
-                    parameters.ProgrammerName,
-                    parameters.Port);
-
-                if (!result.Success)
-                {
-                    ShowButtonFeedback(Read, false, "Failed!");
-                    OutputPaneHandler.PrintTextToOutputPane($"Failed to read lock bits: {result.Error}");
-                    return;
-                }
-
-                var fuseValues = ParseFuseValues(result.Output + "\n" + result.Error);
-                if (fuseValues != null && fuseValues.Any())
-                {
-                    UpdateUIFromLockBits(fuseValues);
-                    ShowButtonFeedback(Read, true, "Success!");
-                    OutputPaneHandler.PrintTextToOutputPane("Lock bits read successfully");
-                }
-                else
-                {
-                    ShowButtonFeedback(Read, false, "Failed!");
-                    OutputPaneHandler.PrintTextToOutputPane("Could not parse lock bits values");
-                }
-            }
-            catch (Exception ex)
-            {
-                OutputPaneHandler.PrintTextToOutputPane($"Error reading lock bits: {ex.Message}");
-                ShowButtonFeedback(Read, false, "Error!");
-            }
-        }
-
-        private string GetConfigurationDescription()
-        {
-            var description = new StringBuilder();
-
-            // Flash Protection
-            var selectedFlash = FlashProtectionPanel.Children.OfType<RadioButton>()
-                .FirstOrDefault(rb => rb.IsChecked == true);
-            if (selectedFlash != null)
-            {
-                description.AppendLine($"Flash: {selectedFlash.Content}");
-            }
-
-            // EEPROM Protection
-            var selectedEeprom = EepromProtectionPanel.Children.OfType<RadioButton>()
-                .FirstOrDefault(rb => rb.IsChecked == true);
-            if (selectedEeprom != null)
-            {
-                description.AppendLine($"EEPROM: {selectedEeprom.Content}");
-            }
-
-            // Boot Section
-            if (BootSectionEnabled.IsChecked == true)
-            {
-                var bootSize = (BootSectionSize.SelectedItem as ComboBoxItem)?.Content.ToString();
-                description.AppendLine($"Boot Section: Enabled, Size: {bootSize}");
-                if (BootSectionProtection.IsChecked == true)
-                {
-                    description.AppendLine("Boot Section Protection: Enabled");
-                }
-            }
-            else
-            {
-                description.AppendLine("Boot Section: Disabled");
-            }
-
-            return description.ToString();
         }
 
         private void SwitchToFuseBits_Click(object sender, RoutedEventArgs e)
         {
-            var fuseBitsWindow = new FuseBitsWindow();
-            fuseBitsWindow.Show();
-            this.Close();
+            new FuseBitsWindow().Show();
+            Close();
+        }
+
+        // ─── MCU auto-detect ──────────────────────────────────────────────────
+
+        private bool TryDetectAndApplyMcu()
+        {
+            var p = _programmingState.GetProgrammingParameters();
+            if (string.IsNullOrEmpty(p.ProgrammerName))
+            {
+                MessageBox.Show(
+                    "No programmer available.\nConnect a programmer or configure one in Settings.",
+                    "Cannot Detect MCU", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+
+            OutputPaneHandler.PrintTextToOutputPane("No MCU selected — running auto-detect...");
+            var result = _avrDudeWrapper.GetSignature(p.ProgrammerName, p.Port);
+            var mcu = AvrDudeOutputParser.ParseSignatureOutput(result);
+
+            if (mcu == null)
+            {
+                MessageBox.Show(
+                    "Could not detect microcontroller.\nCheck the MicroDude output pane for details.",
+                    "Detection Failed", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+
+            _programmingState.CurrentDevice = mcu.Description;
+            InitializeLockControls();
+            return _programmingState.CurrentMicrocontroller != null;
+        }
+
+        // ─── Parsing ──────────────────────────────────────────────────────────
+
+        private static bool ParseLockBitsOutput(string output, out byte value)
+        {
+            value = 0xFF;
+            foreach (string line in output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string t = line.Trim();
+                if (t.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (byte.TryParse(t.Substring(2), NumberStyles.HexNumber, null, out value))
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        // ─── Helpers ──────────────────────────────────────────────────────────
+
+        private byte GetCurrentLockValue()
+        {
+            if (_lockValueBox == null) return 0xFF;
+            byte val;
+            if (byte.TryParse(_lockValueBox.Text, NumberStyles.HexNumber, null, out val))
+                return val;
+            return 0xFF;
+        }
+
+        private static int CountBitsInMask(byte mask)
+        {
+            int count = 0;
+            for (int i = 0; i < 8; i++)
+                if ((mask & (1 << i)) != 0) count++;
+            return count;
+        }
+
+        private static int GetHighestBit(byte mask)
+        {
+            for (int i = 7; i >= 0; i--)
+                if ((mask & (1 << i)) != 0) return i;
+            return -1;
+        }
+
+        private static int GetMaskShift(byte mask)
+        {
+            for (int i = 0; i < 8; i++)
+                if ((mask & (1 << i)) != 0) return i;
+            return 0;
+        }
+
+        private static byte ExtractBitfieldValue(byte regValue, byte mask)
+            => (byte)((regValue & mask) >> GetMaskShift(mask));
+
+        private static byte InsertBitfieldValue(byte regValue, byte mask, byte fieldValue)
+        {
+            int shift = GetMaskShift(mask);
+            return (byte)((regValue & ~mask) | ((fieldValue << shift) & mask));
         }
     }
 }

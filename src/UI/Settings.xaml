@@ -41,18 +41,19 @@
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
                     <!-- Programmer Selection -->
-                    <TextBlock Grid.Row="0" 
-                      Text="Programmer:" 
+                    <TextBlock Grid.Row="0"
+                      Text="Programmer:"
                       Margin="0,0,0,5"/>
-                    <ComboBox Grid.Row="1" 
+                    <ComboBox Grid.Row="1"
                      x:Name="ProgrammerComboBox"
                      ItemsSource="{Binding ProgrammersDisplay}"
                      SelectedItem="{Binding SelectedProgrammer, Mode=TwoWay}"
                      SelectionChanged="ProgrammerComboBox_SelectionChanged"
-                     Margin="0,0,0,10">
+                     Margin="0,0,0,2">
                         <ComboBox.ItemTemplate>
                             <DataTemplate>
                                 <ContentPresenter Content="{Binding}">
@@ -69,8 +70,16 @@
                         </ComboBox.ItemTemplate>
                     </ComboBox>
 
+                    <!-- Auto-detect status -->
+                    <TextBlock Grid.Row="2"
+                               Text="{Binding AutoDetectStatus}"
+                               Foreground="#2a7"
+                               FontStyle="Italic"
+                               FontSize="11"
+                               Margin="0,0,0,8"/>
+
                     <!-- Settings Row -->
-                    <Grid Grid.Row="2">
+                    <Grid Grid.Row="3">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
@@ -197,12 +206,11 @@
                 <TextBlock TextWrapping="Wrap">
                     MicroDude is an extension for Microchip Studio that brings AvrDude capabilities to your development environment.
                 </TextBlock>
-                <TextBlock TextWrapping="Wrap" Margin="0,10,0,0">Show your appreciation and 
-                    <Hyperlink NavigateUri="BuyMeACoffee.com" RequestNavigate="Hyperlink_RequestNavigate">BuyMeACoffee.com</Hyperlink> or 
-                    <Hyperlink NavigateUri="https://buycoffee.to/matekaj" RequestNavigate="Hyperlink_RequestNavigate">BuyCoffee.To [PL]</Hyperlink>
+                <TextBlock TextWrapping="Wrap" Margin="0,10,0,0">If you find this useful you can  
+                    <Hyperlink NavigateUri="BuyMeACoffee.com" RequestNavigate="Hyperlink_RequestNavigate">BuyMeACoffee.com</Hyperlink>
                 </TextBlock>
                 <StackPanel HorizontalAlignment="Left">
-                    <TextBlock Margin="0,10,0,0" Text="Version: 0.1"/>
+                    <TextBlock Margin="0,10,0,0" Text="{Binding Version, StringFormat='Version: {0}'}"/>
                     <TextBlock Text="Author: matekaj"/>
                     <TextBlock>Icons by <Hyperlink NavigateUri="https://icons8.com" RequestNavigate="Hyperlink_RequestNavigate">icons8.com</Hyperlink></TextBlock>
                 </StackPanel>
