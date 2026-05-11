@@ -1,5 +1,3 @@
-# Work in progress. Only some functionality works. 
-
 # ![MicroDude](src/Resources/Icon.png) MicroDude
 
 **MicroDude** is an extension for **[Microchip Studio](https://www.microchip.com/en-us/tools-resources/develop/microchip-studio)** which integrates **[AvrDude](https://github.com/avrdudes/avrdude)** into the IDE. 
